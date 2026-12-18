@@ -37,7 +37,7 @@ def build():
         db.delete_collection("hsbc")
     except Exception:
         pass
-    col = db.create_collection("hsbc", embedding_function=ef)
+    col = db.create_collection("hsbc", embedding_function=ef, metadata={"hnsw:space": "cosine"})
     for path in sorted(glob.glob("data/extracted/*.json")):
         d = json.load(open(path, encoding="utf-8"))
         ids, docs, metas = [], [], []
@@ -59,7 +59,7 @@ def build():
 
 def query(q):
     col = db.get_collection("hsbc", embedding_function=ef)
-    res = col.query(query_texts=[PREFIX + q], n_results=5)
+    res = col.query(query_texts=[PREFIX + q], n_results=10)
     for doc, m in zip(res["documents"][0], res["metadatas"][0]):
         print(f"\n[{m['doc']} p{m['page']} {m['type']}] {doc[:300]}")
 
