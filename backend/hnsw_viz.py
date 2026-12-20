@@ -159,6 +159,11 @@ li b{color:#39ff7a}
 .nbrow{margin:3px 0;padding:4px 6px;border:1px solid #24365f;border-radius:5px;cursor:pointer;line-height:1.35}
 .nbrow:hover{background:#12254d;border-color:#5cf}
 .sim{color:#33ffff;font-weight:bold}
+.sl label{display:block;margin-top:6px;color:#8fb4ff}
+.sl input{width:100%}
+.lg{cursor:pointer;padding:1px 4px;border-radius:4px}
+.lg:hover{background:#12254d}
+.lg.act{background:#1d3a7a;outline:1px solid #5cf}
 .big{color:#fff;font-size:13px}
 </style></head><body>
 <div id="ui" class="panel">
@@ -166,9 +171,14 @@ li b{color:#39ff7a}
   <div id="stats"></div>
   <button id="bView"></button><button id="bReplay">Replay search</button>
   <button id="bRide">Ride the search</button><button id="bHeat">Heatmap</button>
-  <button id="bSpin"></button><button id="bL0"></button><button id="bReset">Reset view</button>
+  <button id="bPal"></button><button id="bFlow" class="on">Data flow</button><button id="bTour">Tour</button><button id="bSpin"></button><button id="bL0"></button><button id="bReset">Reset view</button>
+  <div class="sl">
+    <label>Links <input id="sLink" type="range" min="0" max="150" value="55"></label>
+    <label>Glow <input id="sGlow" type="range" min="0" max="150" value="60"></label>
+    <label>Background <input id="sBg" type="range" min="0" max="100" value="35"></label>
+  </div>
   <div id="status"></div>
-  <div id="hint">drag = orbit &middot; right-drag or shift-drag = pan &middot; scroll = zoom<br>W A S D = fly &middot; Q / E = down / up &middot; hold Shift = fast<br>click a chunk = fly to it &middot; Esc = reset</div>
+  <div id="hint">drag = orbit &middot; right-drag or shift-drag = pan &middot; scroll = zoom<br>W A S D = fly &middot; Q / E = down / up &middot; hold Shift = fast<br>click a chunk = fly to it &middot; Esc = reset<br>too bright or too busy? lower Links and Glow<br>Tour = auto-walks the graph &middot; Colours = documents / layers</div>
 </div>
 <div id="res" class="panel"><h2>Query: <span id="q" style="color:#fff"></span></h2><ol id="rl"></ol><div id="docs"></div></div>
 <div id="card" class="panel"></div>
@@ -179,22 +189,30 @@ const D = __DATA__;
 const $ = id => document.getElementById(id);
 const FLOOR_GAP = 80, FLOOR_SQ = 0.12, R = 112;
 let gap = 0, squash = 1, tGap = FLOOR_GAP, tSq = FLOOR_SQ, floors = true, spin = true;
-let az = 0.6, pol = 1.15, dist = 340, tDist = 340;
+let az = -1.8, pol = 1.15, dist = 1800, tDist = 340;
 const tgt = { x: 0, y: 0, z: 0 }, tTgt = { x: 0, y: 0, z: 0 };
 let focus = null, sel = null, ride = false, heat = 0, tHeat = 0;
-const U = { uGap: { value: 0 }, uSquash: { value: 1 }, uMid: { value: 0 }, uScale: { value: 600 }, uTime: { value: 0 }, uHeat: { value: 0 } };
+const U = { uGap: { value: 0 }, uSquash: { value: 1 }, uMid: { value: 0 }, uScale: { value: 600 }, uTime: { value: 0 }, uHeat: { value: 0 }, uLink: { value: 0.55 }, uGlow: { value: 0.6 } };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0f1e);
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.5, 5000);
 
 // ---------- colours and shaders ----------
 const docs = [...new Set(D.nodes.map(n => n.doc))];
 const cache = {};
-const C = d => cache[d] || (cache[d] = new THREE.Color().setHSL(docs.indexOf(d) / docs.length, 0.85, 0.62));
+// 16 colours picked to be as different from each other as possible
+const PAL = ['#f80606', '#3d5afe', '#06f806', '#06c8f8', '#fbda7d', '#cc3298', '#06f8b8', '#0677f8', '#fb867d', '#d8f806', '#e806f8', '#ffffff', '#f88706', '#c494e4', '#9ad863', '#f80667'];
+const C = d => { const i = docs.indexOf(d); return cache[d] || (cache[d] = new THREE.Color(PAL[i % PAL.length])); };
+const LAYER_COLS = [0x3b82ff, 0x00e5c4, 0xffd60a, 0xff4fd8, 0xff5a36, 0xffffff];
+const LC = l => cache['L' + l] || (cache['L' + l] = new THREE.Color(LAYER_COLS[l % LAYER_COLS.length]));
+const colorGeos = [];
+let pal = 'doc', docSel = -1;
+D.nodes.forEach(n => { n.di = docs.indexOf(n.doc); });
 const sims = D.nodes.map(n => n.s), sMin = Math.min(...sims), sMax = Math.max(...sims);
 D.nodes.forEach(n => { n.h = (n.s - sMin) / (sMax - sMin || 1); });
 
@@ -216,15 +234,24 @@ void main(){
   vC = mix(aColor, ramp(pow(max(aSim, 0.0), 0.7)), on);
   vA = aAlpha * fog(-mv.z) * mix(1.0, 0.25 + 0.75 * s, on);
 }`;
-const FP = `varying vec3 vC; varying float vA;
-void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard;
-float g = pow(1.0 - d, 1.7); float core = pow(1.0 - d, 6.0);
-gl_FragColor = vec4(mix(vC, vec3(1.0), core * 0.7), g * vA); }`;
-const VL = PLACE + `attribute float aLayer; attribute vec3 aColor; attribute float aAlpha; varying vec3 vC; varying float vA;
+const FP = `varying vec3 vC; varying float vA; uniform float uGlow;
+void main(){
+  vec2 p = (gl_PointCoord - 0.5) * 2.0; float r = length(p); if (r > 1.0) discard;
+  float rs = r / 0.62;
+  if (rs > 1.0) { float h = pow(1.0 - (r - 0.62) / 0.38, 2.2); gl_FragColor = vec4(vC, h * 0.38 * vA * uGlow); return; }
+  vec3 n = vec3(p.x / 0.62, -p.y / 0.62, sqrt(max(0.0, 1.0 - rs * rs)));
+  vec3 Ld = normalize(vec3(-0.5, 0.6, 0.7));
+  float diff = clamp(dot(n, Ld), 0.0, 1.0);
+  float spec = pow(clamp(dot(reflect(-Ld, n), vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 28.0);
+  float rim = pow(1.0 - n.z, 2.5);
+  vec3 col = vC * (0.38 + 0.9 * diff) + vec3(1.0) * spec * 0.85 + vC * rim * 0.5;
+  gl_FragColor = vec4(col, vA);
+}`;
+const VL = PLACE + `attribute float aLayer; attribute vec3 aColor; attribute float aAlpha; uniform float uLink; varying vec3 vC; varying float vA;
 void main(){ vec4 mv = modelViewMatrix * vec4(place(position, aLayer), 1.0);
-gl_Position = projectionMatrix * mv; vC = aColor; vA = aAlpha * fog(-mv.z); }`;
+gl_Position = projectionMatrix * mv; vC = aColor; vA = aAlpha * uLink * fog(-mv.z); }`;
 const FL = `varying vec3 vC; varying float vA; void main(){ gl_FragColor = vec4(vC, vA); }`;
-const mat = (vs, fs) => new THREE.ShaderMaterial({ uniforms: U, vertexShader: vs, fragmentShader: fs, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+const mat = (vs, fs, add) => new THREE.ShaderMaterial({ uniforms: U, vertexShader: vs, fragmentShader: fs, transparent: true, blending: add === false ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false });
 function geo(P, L, Col, A, S, H) {
   const g = new THREE.BufferGeometry();
   const add = (n, arr, k) => g.setAttribute(n, new THREE.BufferAttribute(new Float32Array(arr), k));
@@ -237,28 +264,30 @@ function put(obj) { obj.frustumCulled = false; scene.add(obj); return obj; }
 // ---------- nodes: one glowing point per (chunk, layer) ----------
 const slot = [];
 {
-  const P = [], L = [], Cc = [], A = [], S = [], H = [];
+  const P = [], L = [], Cc = [], Cl = [], A = [], S = [], H = [], Dn = [];
   D.nodes.forEach((n, i) => {
     const c = C(n.doc);
     for (let l = 0; l <= n.level; l++) {
-      P.push(n.x, n.y, n.z); L.push(l); Cc.push(c.r, c.g, c.b);
-      S.push(l ? 10 + l * 4 : 3 + n.level * 1.5); A.push(l ? 1 : 0.85); H.push(n.h); slot.push([i, l]);
+      const k = LC(l);
+      P.push(n.x, n.y, n.z); L.push(l); Cc.push(c.r, c.g, c.b); Cl.push(k.r, k.g, k.b);
+      S.push(l ? 12 + l * 4 : 4 + n.level * 1.6); A.push(l ? 1 : 0.95); H.push(n.h); Dn.push(n.di); slot.push([i, l]);
     }
   });
-  put(new THREE.Points(geo(P, L, Cc, A, S, H), mat(VP, FP)));
+  const g = geo(P, L, Cc, A, S, H); g.userData = { doc: Cc, layer: Cl, docs: Dn, base: A };
+  colorGeos.push(g); put(new THREE.Points(g, mat(VP, FP, false)));
 }
 
 // ---------- edges ----------
 function edgeGeo(layers) {
-  const P = [], L = [], Cc = [], A = [];
+  const P = [], L = [], Cc = [], Cl = [], A = [], Dv = [];
   for (const l of layers) {
-    const a = l === 0 ? 0.08 : (l === 1 ? 0.4 : 0.7);
+    const a = l === 0 ? 0.1 : (l === 1 ? 0.42 : 0.7), k = LC(l);
     for (const e of D.edges[l]) for (const id of [e[0], e[1]]) {
       const n = D.nodes[id], c = C(n.doc);
-      P.push(n.x, n.y, n.z); L.push(l); Cc.push(c.r, c.g, c.b); A.push(a);
+      P.push(n.x, n.y, n.z); L.push(l); Cc.push(c.r, c.g, c.b); Cl.push(k.r, k.g, k.b); A.push(a); Dv.push(n.di);
     }
   }
-  return geo(P, L, Cc, A);
+  const g = geo(P, L, Cc, A); g.userData = { doc: Cc, layer: Cl, docs: Dv, base: A }; colorGeos.push(g); return g;
 }
 const lines0 = put(new THREE.LineSegments(edgeGeo([0]), mat(VL, FL)));
 if (D.top > 0) put(new THREE.LineSegments(edgeGeo([...Array(D.top).keys()].map(i => i + 1)), mat(VL, FL)));
@@ -315,6 +344,71 @@ const adj = D.edges.map(es => {
   return m;
 });
 
+// ---------- extras: data flow, elevators, shockwaves, tour, palette ----------
+const NEON = [[0, 0.9, 1], [1, 1, 1], [1, 0.84, 0.04], [1, 0.31, 0.85]];
+const flow = [];
+D.edges.forEach((es, l) => {
+  const take = l === 0 ? 450 : Math.min(es.length, 100);
+  for (let k = 0; k < take && es.length; k++) { const e = es[Math.floor(Math.random() * es.length)]; flow.push({ a: D.nodes[e[0]], b: D.nodes[e[1]], l, o: Math.random(), v: 0.15 + Math.random() * 0.4 }); }
+});
+const flowObj = (() => {
+  const P = [], L = [], Cc = [], A = [], S = [];
+  flow.forEach((f, k) => { P.push(0, 0, 0); L.push(f.l); const c = NEON[k % 4]; Cc.push(c[0], c[1], c[2]); A.push(1); S.push(f.l ? 12 : 5); });
+  return put(new THREE.Points(geo(P, L, Cc, A, S), mat(VP, FP, true)));
+})();
+const lifts = D.nodes.filter(n => n.level >= 1), liftO = lifts.map(() => Math.random());
+const liftObj = lifts.length ? (() => {
+  const P = [], L = [], Cc = [], A = [], S = [];
+  lifts.forEach(n => { P.push(n.x, n.y, n.z); L.push(0); Cc.push(0.7, 1, 1); A.push(1); S.push(9); });
+  return put(new THREE.Points(geo(P, L, Cc, A, S), mat(VP, FP, true)));
+})() : null;
+const rings = [];
+const ringTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  g.strokeStyle = '#fff'; g.lineWidth = 7; g.beginPath(); g.arc(64, 64, 56, 0, 6.283); g.stroke();
+  return new THREE.CanvasTexture(c);
+})();
+function burst(pos, col) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, color: col, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  s.position.copy(pos); s.scale.set(4, 4, 1); scene.add(s); rings.push({ sp: s, age: 0 });
+}
+let tour = false, tourT = 0;
+const hubIdx = D.nodes.map((n, i) => i).filter(i => D.nodes[i].level >= 1);
+function nextStop() {
+  let h = null;
+  if (sel && Math.random() < 0.7) { const nb = adj[sel[1]].get(sel[0]) || []; if (nb.length) h = [nb[Math.floor(Math.random() * Math.min(nb.length, 8))][0], sel[1]]; }
+  if (!h) { const pool = hubIdx.length ? hubIdx : D.nodes.map((n, i) => i); const id = pool[Math.floor(Math.random() * pool.length)]; h = [id, Math.floor(Math.random() * (D.nodes[id].level + 1))]; }
+  flyTo(h);
+}
+function recolor() {
+  for (const g of colorGeos) { g.attributes.aColor.array.set(pal === 'doc' ? g.userData.doc : g.userData.layer); g.attributes.aColor.needsUpdate = true; }
+}
+function refilter() {
+  for (const g of colorGeos) {
+    const al = g.attributes.aAlpha.array, u = g.userData;
+    for (let k = 0; k < al.length; k++) al[k] = u.base[k] * (docSel < 0 || u.docs[k] === docSel ? 1 : 0.04);
+    g.attributes.aAlpha.needsUpdate = true;
+  }
+}
+function updateFx(t, dt) {
+  const fp = flowObj.geometry.attributes.position.array;
+  flow.forEach((f, k) => { const ph = (f.o + t * f.v) % 1; fp[3 * k] = f.a.x + (f.b.x - f.a.x) * ph; fp[3 * k + 1] = f.a.y + (f.b.y - f.a.y) * ph; fp[3 * k + 2] = f.a.z + (f.b.z - f.a.z) * ph; });
+  flowObj.geometry.attributes.position.needsUpdate = true;
+  if (liftObj) {
+    const la = liftObj.geometry.attributes.aLayer.array;
+    lifts.forEach((n, k) => { const x = (t * 0.25 + liftO[k]) % 1; la[k] = (x < 0.5 ? x * 2 : 2 - 2 * x) * n.level; });
+    liftObj.geometry.attributes.aLayer.needsUpdate = true;
+  }
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i]; r.age += dt; const k = r.age / 0.9, sc = 4 + k * 70;
+    r.sp.scale.set(sc, sc, 1); r.sp.material.opacity = Math.max(0, 1 - k);
+    if (k >= 1) { scene.remove(r.sp); rings.splice(i, 1); }
+  }
+  nebulae.forEach(o => { o.s.visible = pal === 'doc'; o.s.material.opacity = 0.16 * U.uGlow.value; });
+  const pulseS = 22 + 6 * Math.sin(t * 3); qs.scale.set(pulseS, pulseS, 1);
+  if (tour) { tourT -= dt; if (tourT <= 0) { tourT = 4.2; nextStop(); } }
+}
+
 // ---------- the search, replayed as an animation ----------
 const visited = {}, picks = {};
 for (let l = 0; l <= D.top; l++) {
@@ -343,7 +437,7 @@ const A = new THREE.Vector3(), B = new THREE.Vector3(), V = new THREE.Vector3();
 function arrive(k) {
   const w = wp[k];
   if (w.reveal !== undefined) { visited[w.reveal].visible = true; $('status').textContent = `Layer ${w.reveal}: greedy search, checked ${D.trail[w.reveal].visited.length} nodes (orange)`; }
-  if (w.pick !== undefined) picks[w.pick].visible = true;
+  if (w.pick !== undefined) { picks[w.pick].visible = true; world(w.id, w.L, V); burst(V, 0xff2d2d); }
 }
 function startSearch() {
   for (const l in visited) { visited[l].visible = false; picks[l].visible = false; }
@@ -406,17 +500,18 @@ function select(h) {
     ${nb.slice(0, 6).map(([b, s]) => `<div class="nbrow" data-go="${b},${l}"><span class="sim">${s.toFixed(3)}</span> <b>${esc(D.nodes[b].doc)}</b> p${D.nodes[b].page}<br>${esc(D.nodes[b].text.slice(0, 90))}...</div>`).join('')}`;
   card.style.display = 'block';
 }
-function flyTo(h) { focus = h; ride = false; select(h); tDist = 55; }
+function flyTo(h) { focus = h; ride = false; select(h); tDist = 55; world(h[0], h[1], V); burst(V, 0x33ffff); }
 $('card').onclick = e => { const t = e.target.closest('[data-go]'); if (t) { const [a, b] = t.dataset.go.split(',').map(Number); flyTo([a, b]); } };
 function resetView() {
-  focus = null; ride = false; select(null);
+  focus = null; ride = false; tour = false; $('bTour').classList.remove('on'); select(null);
   tTgt.x = tTgt.y = tTgt.z = 0; tDist = 340; pol = 1.15; $('bRide').classList.remove('on');
 }
 
 // ---------- panels and buttons ----------
 $('q').textContent = '"' + D.query + '"';
 $('rl').innerHTML = D.result.map(id => { const n = D.nodes[id]; return `<li><b>${esc(n.doc)}</b> p${n.page} (${n.type}) &middot; sim ${n.s.toFixed(3)}<br>${esc(n.text.slice(0, 130))}...</li>`; }).join('');
-$('docs').innerHTML = docs.map(d => { const c = C(d); return `<div><span class="dot" style="background:#${c.getHexString()}"></span>${d}</div>`; }).join('');
+$('docs').innerHTML = '<div style="color:#6f86b8;margin-bottom:4px">click a document to isolate it</div>' + docs.map((d, i) => { const c = C(d); return `<div class="lg" data-d="${i}"><span class="dot" style="background:#${c.getHexString()}"></span>${esc(d)}</div>`; }).join('');
+$('docs').onclick = e => { const t = e.target.closest('.lg'); if (!t) return; const i = +t.dataset.d; docSel = docSel === i ? -1 : i; document.querySelectorAll('.lg').forEach(x => x.classList.toggle('act', +x.dataset.d === docSel)); refilter(); };
 $('stats').innerHTML = `<div>${D.nodes.length} chunks &middot; ${D.top + 1} layers</div>` +
   D.edges.map((e, l) => `<div>layer ${l}: ${D.nodes.filter(n => n.level >= l).length} nodes, ${e.length} links</div>`).join('');
 const setView = () => { $('bView').textContent = 'View: ' + (floors ? 'floors' : 'cloud'); };
@@ -427,6 +522,20 @@ $('bHeat').onclick = () => { tHeat = tHeat ? 0 : 1; $('bHeat').classList.toggle(
 $('bSpin').onclick = () => { spin = !spin; $('bSpin').textContent = 'Auto-rotate: ' + (spin ? 'on' : 'off'); };
 $('bL0').onclick = () => { lines0.visible = !lines0.visible; $('bL0').textContent = 'Layer 0 links: ' + (lines0.visible ? 'on' : 'off'); };
 $('bReset').onclick = resetView;
+const palLabel = () => { $('bPal').textContent = 'Colours: ' + (pal === 'doc' ? 'documents' : 'layers'); };
+$('bPal').onclick = () => { pal = pal === 'doc' ? 'layer' : 'doc'; recolor(); palLabel(); };
+$('bFlow').onclick = () => { flowObj.visible = !flowObj.visible; if (liftObj) liftObj.visible = flowObj.visible; $('bFlow').classList.toggle('on', flowObj.visible); };
+$('bTour').onclick = () => { tour = !tour; tourT = 0; $('bTour').classList.toggle('on', tour); };
+palLabel();
+function applyGlow() {
+  const g = U.uGlow.value;
+  for (const o of [flowObj, liftObj]) if (o) { o.geometry.attributes.aAlpha.array.fill(g); o.geometry.attributes.aAlpha.needsUpdate = true; }
+}
+function applyBg(v) { const t = v / 100; scene.background.setRGB(0.012 + 0.1 * t, 0.016 + 0.12 * t, 0.04 + 0.22 * t); }
+$('sLink').oninput = e => { U.uLink.value = e.target.value / 100; };
+$('sGlow').oninput = e => { U.uGlow.value = e.target.value / 100; applyGlow(); };
+$('sBg').oninput = e => applyBg(+e.target.value);
+applyGlow(); applyBg(35);
 setView(); $('bSpin').textContent = 'Auto-rotate: on'; $('bL0').textContent = 'Layer 0 links: on';
 
 // ---------- camera, mouse and keyboard ----------
@@ -436,6 +545,7 @@ function cam() {
   dist += (tDist - dist) * k;
   camera.position.set(tgt.x + dist * Math.sin(pol) * Math.sin(az), tgt.y + dist * Math.cos(pol), tgt.z + dist * Math.sin(pol) * Math.cos(az));
   camera.lookAt(tgt.x, tgt.y, tgt.z);
+  camera.fov = 55 + Math.min(32, Math.max(0, dist - tDist) * 0.05); camera.updateProjectionMatrix();
 }
 function nearest(mx, my) {
   let best = null, bd = 160;
@@ -499,7 +609,7 @@ function frame(now) {
   cam();
   layerLabels.forEach((s, l) => { s.position.set(-R + 110, l * gap - mid() + 8, R + 4); s.visible = gap > 10; });
   nebulae.forEach(o => worldXYZ(o.m[0], o.m[1], o.m[2], 0, o.s.position));
-  stepSearch(dt);
+  stepSearch(dt); updateFx(now / 1000, dt);
   for (let l = 0; l <= D.top; l++) world(D.trail[l].pick, l, picks[l].position);
   D.result.forEach((id, r) => {
     world(id, 0, res[r].position);
