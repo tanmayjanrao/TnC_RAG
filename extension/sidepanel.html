@@ -7,15 +7,18 @@
 </head>
 <body>
   <header>
-    <div class="title">TnC_RAG</div>
+    <div class="row">
+      <div class="title">TnC_RAG</div>
+      <button id="rescan" class="link" type="button">Rescan</button>
+    </div>
     <div class="sub">HSBC India terms, in plain English</div>
   </header>
   <div id="banner" class="banner grey">Checking page</div>
-  <details id="flagsBox">
-    <summary>Highlights from the documents</summary>
+  <details id="flagsBox" hidden>
+    <summary id="flagsSummary">Flagged clauses</summary>
     <div id="flags"></div>
-    <div id="docs" class="meta"></div>
   </details>
+  <div id="readline" class="meta pad"></div>
   <main id="log"></main>
   <footer>
     <form id="form">

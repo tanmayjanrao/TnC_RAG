@@ -9,6 +9,7 @@ from chromadb.utils import embedding_functions
 BANK = "hsbc_in"
 CLAUSE = re.compile(r"^\d+(\.\d+)*[.)]?\s")
 MAX_CHARS = 1200
+OVERLAP = 250
 PREFIX = "Represent this sentence for searching relevant passages: "
 
 ef = embedding_functions.SentenceTransformerEmbeddingFunction("BAAI/bge-base-en-v1.5")

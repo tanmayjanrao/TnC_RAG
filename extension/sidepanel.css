@@ -7,26 +7,35 @@ html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
   font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
 header { padding: 14px 16px 8px; }
+.row { display: flex; justify-content: space-between; align-items: center; }
 .title { font-weight: 700; font-size: 17px; }
 .sub, .meta { color: var(--muted); font-size: 12px; }
+.pad { padding: 0 16px 6px; }
+button.link { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
 .banner { margin: 0 16px 8px; padding: 10px 12px; border-radius: 8px; color: #fff; font-weight: 600; }
 .banner.grey { background: #7b8794; } .banner.green { background: #2e7d32; }
 .banner.amber { background: #ef8f00; } .banner.red { background: #c62828; }
-details { margin: 0 16px 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
-summary { cursor: pointer; font-weight: 600; }
-details[open] { max-height: 38vh; overflow-y: auto; }
-.flag { background: var(--card); border-left: 4px solid #ef8f00; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
-.flag.critical { border-left-color: #c62828; } .flag.info { border-left-color: #7b8794; }
-.flag .tag { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.flag .head { font-weight: 600; margin: 2px 0; }
-.flag blockquote { margin: 6px 0 0; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); font-size: 12px; }
+.banner.scan { background: #7b8794; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .55; } }
+#flagsBox { margin: 0 16px 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+#flagsBox[open] { max-height: 40vh; overflow-y: auto; }
+#flagsBox > summary { cursor: pointer; font-weight: 600; }
+details.flag { background: var(--card); border-left: 4px solid #ef8f00; border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
+details.flag.critical { border-left-color: #c62828; } details.flag.info { border-left-color: #7b8794; }
+details.flag > summary { cursor: pointer; font-weight: 600; }
+details.flag .tag { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 6px 0 2px; }
+details.flag blockquote { margin: 6px 0; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); font-size: 12px; }
+button.explain { background: none; border: 1px solid var(--line); color: var(--fg); border-radius: 6px;
+  padding: 5px 9px; font: inherit; font-size: 12px; cursor: pointer; margin-top: 6px; }
+button.explain:hover { border-color: var(--accent); }
 main { flex: 1; overflow-y: auto; padding: 8px 16px; }
-.msg { margin: 8px 0; padding: 9px 12px; border-radius: 10px; max-width: 92%; white-space: pre-wrap; }
+.msg { margin: 8px 0; padding: 9px 12px; border-radius: 10px; max-width: 94%; white-space: pre-wrap; }
 .msg.user { background: var(--accent); color: #fff; margin-left: auto; }
 .msg.bot { background: var(--card); border: 1px solid var(--line); }
 .msg .src { margin-top: 6px; font-size: 11px; color: var(--muted); }
-.chips { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.chip { text-align: left; background: var(--card); color: var(--fg); border: 1px solid var(--line);
+.chips { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; white-space: normal; }
+.chiplabel { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.chip { text-align: left; background: var(--bg); color: var(--fg); border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 10px; cursor: pointer; font: inherit; }
 .chip:hover { border-color: var(--accent); }
 footer { padding: 8px 16px 12px; border-top: 1px solid var(--line); }
