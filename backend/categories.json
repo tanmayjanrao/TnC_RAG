@@ -17,7 +17,8 @@
   },
   "unauthorized_transactions": {
     "tables": false,
-    "query": "customer liability for unauthorized electronic transactions and the number of days to report them to the bank"
+    "top": 8,
+    "query": "customer liability limited to the transaction value or a maximum amount in rupees when an unauthorised electronic transaction is reported after a delay of four to seven working days"
   },
   "data_sharing": {
     "tables": false,
