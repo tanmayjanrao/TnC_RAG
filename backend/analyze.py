@@ -69,7 +69,7 @@ def numbers(s):
     return {n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", s)}
 
 
-def ask(category, chunks):
+def ask(category, chunks, strict = False):
     body = "\n\n".join(f"C{i + 1} [{c['type']}]: {collapse(c['text'])}" for i, c in enumerate(chunks))
     kwargs = {"extra_body": {"reasoning_effort": REASONING}} if REASONING else {}
     for attempt in range(2):
@@ -83,6 +83,8 @@ def ask(category, chunks):
         except Exception as e:
             print(f"  retry {category}: {e}")
             time.sleep(20)
+    if strict:
+        raise RuntimeError(f"LLM failed for {category}")
     return []
 
 

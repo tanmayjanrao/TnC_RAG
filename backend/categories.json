@@ -1,35 +1,43 @@
 {
   "fees_and_charges": {
     "tables": true,
+    "starter": "What fees and charges can I be charged?",
     "query": "fees and charges payable by the customer such as late payment fee, annual fee, joining fee and cheque return charge"
   },
   "interest_rates": {
     "tables": true,
+    "starter": "How much interest will I pay on an unpaid balance?",
     "query": "interest rate or finance charge on the outstanding balance and when the bank can change the rate"
   },
   "change_of_terms": {
     "tables": false,
+    "starter": "Can the bank change my terms, and how much notice do I get?",
     "query": "bank may change the terms and conditions or fees at its discretion and the notice period given to the customer"
   },
   "closure_and_freezing": {
     "tables": false,
+    "starter": "When can the bank close or freeze my account or card?",
     "query": "bank may close, suspend, block or freeze the account or card and the circumstances for doing so"
   },
   "unauthorized_transactions": {
     "tables": false,
     "top": 8,
+    "starter": "What if someone makes a fraudulent transaction?",
     "query": "customer liability limited to the transaction value or a maximum amount in rupees when an unauthorised electronic transaction is reported after a delay of four to seven working days"
   },
   "data_sharing": {
     "tables": false,
+    "starter": "Who can the bank share my data with?",
     "query": "bank may share customer information or data with third parties, affiliates or credit bureaus"
   },
   "complaints_and_disputes": {
     "tables": false,
+    "starter": "How do I complain, and how long does it take?",
     "query": "complaint or dispute resolution timelines and escalation to the banking ombudsman"
   },
   "minimum_balance": {
     "tables": false,
+    "starter": "What happens if I do not keep the minimum balance?",
     "query": "minimum balance requirement and the charges for not maintaining it"
   }
 }

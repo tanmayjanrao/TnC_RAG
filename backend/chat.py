@@ -10,10 +10,13 @@ NOT_FOUND = "I could not find this in the HSBC India documents I have read."
 UNVERIFIED = "I could not verify an answer from the documents. Please check the source documents directly."
 HELLO = "Hi! I can answer questions about HSBC India's terms, fees and charges. What would you like to know?"
 SMALL_TALK = re.compile(r"^\s*(hi|hello|hey|thanks|thank you|ok|okay|bye|how are you)\b[\s\w?!.,']{0,25}$", re.I)
+STARTERS = ["What fees and charges can I be charged?",
+            "What if someone makes a fraudulent transaction?",
+            "Can the bank change my terms or close my account?"]
 
 SYSTEM = """You answer questions about a bank's legal documents for ordinary customers. Use ONLY the numbered excerpts provided.
 
-Return JSON only: {"found": true or false, "answer": "...", "used": [excerpt numbers]}
+Return JSON only: {"found": true or false, "answer": "...", "used": [excerpt numbers], "followups": ["...", "...", "..."]}
 
 Rules:
 - Plain, simple English. At most 4 short sentences. No lists, no markdown.
@@ -22,9 +25,11 @@ Rules:
 - Give figures exactly as written. Never estimate, calculate or add a number that is not in the excerpts.
 - If rules differ by product (credit card, savings account, debit card) or by card name, say which product each rule applies to.
 - If the excerpt says an amount or rule is set elsewhere (for example in RBI guidelines or a policy), say that instead of guessing the amount.
+- If a rule has several cases or time windows (for example different reporting deadlines, or different outcomes depending on who is at fault), state every case that appears in the excerpts. Do not turn a condition that earns a benefit into an obligation.
 - If the excerpts do not answer the question, return found=false with an empty answer.
 - Describe what the documents say. Do not recommend or advise.
-- "used" lists only the excerpts that support your answer."""
+- "used" lists only the excerpts that support your answer.
+- "followups": exactly 3 short questions (max 10 words each) that a worried customer would logically ask NEXT, in plain words. The first must be about the biggest cost or risk connected to your answer (for example, what happens if they pay late or report late). Prefer questions the excerpts can answer. Never repeat the question just asked. Empty list if found is false."""
 
 PREP = """Return JSON only: {"question": "...", "search": "..."}
 - "question": the user's last question as one standalone question, using the conversation for context. Drop greetings and chit-chat.
@@ -65,7 +70,22 @@ def search(q):
     return out
 
 
-def answer(q, chunks):
+def clean_followups(items, asked):
+    out = []
+    for q in items if isinstance(items, list) else []:
+        q = str(q).strip()
+        if 5 < len(q) <= 90 and q.lower() not in asked and q not in out:
+            out.append(q)
+    return out[:3]
+
+
+def fallback(asked):
+    return [s for s in STARTERS if s.lower() not in asked][:3] or STARTERS
+
+
+def answer(q, chunks, asked=()):
+    """Return (answer, used chunk indexes, follow-up questions)."""
+    seen = {a.lower() for a in asked} | {q.lower()}
     body = "\n\n".join(f"[{i + 1}] ({c['doc']} p{c['page']}) {collapse(c['text'])}"
                        for i, c in enumerate(chunks))
     for _ in range(2):
@@ -76,35 +96,41 @@ def answer(q, chunks):
             print(f"  (retry: {e})")
             continue
         if not data.get("found"):
-            return NOT_FOUND, []
+            return NOT_FOUND, [], fallback(seen)
         used = [i - 1 for i in data.get("used", []) if isinstance(i, int) and 1 <= i <= len(chunks)]
         ans = data.get("answer", "")
         if used and ans and not (numbers(ans) - numbers(" ".join(chunks[i]["text"] for i in used))):
-            return ans, used
-    return UNVERIFIED, []
+            return ans, used, clean_followups(data.get("followups"), seen) or fallback(seen)
+    return UNVERIFIED, [], fallback(seen)
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    print("HSBC India terms chat. Type 'quit' to exit. Not legal or financial advice.\n")
-    history = []
+    print("HSBC India terms chat. Type 'quit' to exit, or a number to pick a suggested question.\n")
+    history, asked, nxt = [], [], []
     while True:
         q = input("You: ").strip()
         if q.lower() in ("quit", "exit", ""):
             break
+        if q.isdigit() and 1 <= int(q) <= len(nxt):
+            q = nxt[int(q) - 1]
+            print(f"You: {q}")
         if SMALL_TALK.match(q):
             print(f"\nBot: {HELLO}\n")
-            continue
-        standalone, query = prepare(q, history)
-        chunks = search(query)
-        ans, used = answer(standalone, chunks)
-        print(f"\nBot: {ans}")
-        labels = []
-        for i in used:
-            lab = f"{chunks[i]['doc']} p{chunks[i]['page']}"
-            if lab not in labels:
-                labels.append(lab)
-        if labels:
-            print("Sources: " + ", ".join(labels[:3]))
-        print()
-        history += [("User", q), ("Assistant", ans)]
+            nxt = STARTERS
+        else:
+            standalone, query = prepare(q, history)
+            chunks = search(query)
+            ans, used, nxt = answer(standalone, chunks, asked)
+            asked.append(q)
+            print(f"\nBot: {ans}")
+            labels = []
+            for i in used:
+                lab = f"{chunks[i]['doc']} p{chunks[i]['page']}"
+                if lab not in labels:
+                    labels.append(lab)
+            if labels:
+                print("Sources: " + ", ".join(labels[:3]))
+            print()
+            history += [("User", q), ("Assistant", ans)]
+        print("Next: " + "  ".join(f"{i + 1}) {t}" for i, t in enumerate(nxt)) + "\n")

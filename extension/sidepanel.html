@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header>
+    <div class="title">TnC_RAG</div>
+    <div class="sub">HSBC India terms, in plain English</div>
+  </header>
+  <div id="banner" class="banner grey">Checking page</div>
+  <details id="flagsBox">
+    <summary>Highlights from the documents</summary>
+    <div id="flags"></div>
+    <div id="docs" class="meta"></div>
+  </details>
+  <main id="log"></main>
+  <footer>
+    <form id="form">
+      <input id="q" type="text" placeholder="Ask about fees, interest, fraud, notice periods" autocomplete="off" maxlength="500">
+      <button id="send" type="submit">Send</button>
+    </form>
+    <div class="meta">Not legal or financial advice. Answers come only from HSBC India documents.</div>
+  </footer>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

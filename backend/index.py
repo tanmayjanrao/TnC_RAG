@@ -16,17 +16,21 @@ db = chromadb.PersistentClient("data/chroma")
 
 
 def prose_chunks(blocks):
-    """Merge text blocks into clause-sized chunks: (text, page)."""
-    chunks, text, page = [], "", 0
+    """Merge text blocks into clause-sized chunks: (text, page).
+    A chunk cut for size starts with the tail of the previous one, so no sentence is lost."""
+    chunks, text, page, tail = [], "", 0, ""
     for b in blocks:
         t = b["text"]
         if len(t) < 20:
             continue
         if text and (CLAUSE.match(t) or len(text) + len(t) > MAX_CHARS):
-            chunks.append((text, page))
+            chunks.append((text.strip(), page))
+            tail = "" if CLAUSE.match(t) else text[-OVERLAP:].split(" ", 1)[-1]
             text = ""
         if not text:
             page = b["page"]
+            text = tail
+            tail = ""
         text += " " + t
     if text:
         chunks.append((text.strip(), page))
