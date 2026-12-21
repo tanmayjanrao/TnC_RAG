@@ -6,6 +6,7 @@ import sys
 import chromadb
 from chromadb.utils import embedding_functions
 
+BANK = "hsbc_in"
 CLAUSE = re.compile(r"^\d+(\.\d+)*[.)]?\s")
 MAX_CHARS = 1200
 PREFIX = "Represent this sentence for searching relevant passages: "
@@ -42,15 +43,15 @@ def build():
         d = json.load(open(path, encoding="utf-8"))
         ids, docs, metas = [], [], []
         for i, (text, page) in enumerate(prose_chunks(d["prose"])):
-            ids.append(f"{d['doc']}-p{i}")
+            ids.append(f"{BANK}-{d['doc']}-p{i}")
             docs.append(text)
-            metas.append({"doc": d["doc"], "page": page, "type": "prose"})
+            metas.append({"bank": BANK, "doc": d["doc"], "page": page, "type": "prose"})
         for i, r in enumerate(d["rows"]):
             if r["kind"] != "terms" or r["warn"]:
                 continue
-            ids.append(f"{d['doc']}-t{i}")
+            ids.append(f"{BANK}-{d['doc']}-t{i}")
             docs.append(r["text"])
-            metas.append({"doc": d["doc"], "page": r["page"], "type": "term",
+            metas.append({"bank": BANK, "doc": d["doc"], "page": r["page"], "type": "term",
                           "source": r["source"]})
         for s in range(0, len(ids), 500):
             col.add(ids=ids[s:s + 500], documents=docs[s:s + 500], metadatas=metas[s:s + 500])

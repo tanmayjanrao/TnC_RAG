@@ -1,0 +1,34 @@
+{
+  "fees_and_charges": {
+    "tables": true,
+    "query": "fees and charges payable by the customer such as late payment fee, annual fee, joining fee and cheque return charge"
+  },
+  "interest_rates": {
+    "tables": true,
+    "query": "interest rate or finance charge on the outstanding balance and when the bank can change the rate"
+  },
+  "change_of_terms": {
+    "tables": false,
+    "query": "bank may change the terms and conditions or fees at its discretion and the notice period given to the customer"
+  },
+  "closure_and_freezing": {
+    "tables": false,
+    "query": "bank may close, suspend, block or freeze the account or card and the circumstances for doing so"
+  },
+  "unauthorized_transactions": {
+    "tables": false,
+    "query": "customer liability for unauthorized electronic transactions and the number of days to report them to the bank"
+  },
+  "data_sharing": {
+    "tables": false,
+    "query": "bank may share customer information or data with third parties, affiliates or credit bureaus"
+  },
+  "complaints_and_disputes": {
+    "tables": false,
+    "query": "complaint or dispute resolution timelines and escalation to the banking ombudsman"
+  },
+  "minimum_balance": {
+    "tables": false,
+    "query": "minimum balance requirement and the charges for not maintaining it"
+  }
+}
