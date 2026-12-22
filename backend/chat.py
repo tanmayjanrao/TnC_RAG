@@ -2,11 +2,12 @@ import json
 import re
 import sys
 
-from analyze import client, MODEL, REASONING, collapse, numbers
+from analyze import client, MODEL, REASONING, collapse, numbers, _wait
 from index import db, ef, PREFIX, BANK
 
 TOP = 10
 NOT_FOUND = "I could not find this in the HSBC India documents I have read."
+NOT_FOUND_DOC = "I could not find this in the document you are reading."
 UNVERIFIED = "I could not verify an answer from the documents. Please check the source documents directly."
 HELLO = "Hi! I can answer questions about HSBC India's terms, fees and charges. What would you like to know?"
 SMALL_TALK = re.compile(r"^\s*(hi|hello|hey|thanks|thank you|ok|okay|bye|how are you)\b[\s\w?!.,']{0,25}$", re.I)
@@ -29,7 +30,7 @@ Rules:
 - If the excerpts do not answer the question, return found=false with an empty answer.
 - Describe what the documents say. Do not recommend or advise.
 - "used" lists only the excerpts that support your answer.
-- "followups": exactly 3 short questions (max 10 words each) that a worried customer would logically ask NEXT, in plain words. The first must be about the biggest cost or risk connected to your answer (for example, what happens if they pay late or report late). Prefer questions the excerpts can answer. Never repeat the question just asked. Empty list if found is false."""
+- "followups": exactly 3 short questions (max 10 words each) that a worried customer would logically ask NEXT, in plain words. The first must be about the biggest cost or risk connected to your answer (for example, what happens if they pay late or report late). Each must be something the excerpts above can answer. Never repeat the question just asked. Empty list if found is false."""
 
 PREP = """Return JSON only: {"question": "...", "search": "..."}
 - "question": the user's last question as one standalone question, using the conversation for context. Drop greetings and chit-chat.
@@ -37,6 +38,7 @@ PREP = """Return JSON only: {"question": "...", "search": "..."}
 
 
 def llm(messages, as_json=True):
+    _wait(2500)
     kw = {"extra_body": {"reasoning_effort": REASONING}} if REASONING else {}
     if as_json:
         kw["response_format"] = {"type": "json_object"}
@@ -79,11 +81,12 @@ def clean_followups(items, asked):
     return out[:3]
 
 
-def fallback(asked):
-    return [s for s in STARTERS if s.lower() not in asked][:3] or STARTERS
+def fallback(asked, pool=None):
+    pool = pool or STARTERS
+    return [s for s in pool if s.lower() not in asked][:3] or pool[:3]
 
 
-def answer(q, chunks, asked=()):
+def answer(q, chunks, asked=(), pool=None, not_found=NOT_FOUND):
     """Return (answer, used chunk indexes, follow-up questions)."""
     seen = {a.lower() for a in asked} | {q.lower()}
     body = "\n\n".join(f"[{i + 1}] ({c['doc']} p{c['page']}) {collapse(c['text'])}"
@@ -96,12 +99,12 @@ def answer(q, chunks, asked=()):
             print(f"  (retry: {e})")
             continue
         if not data.get("found"):
-            return NOT_FOUND, [], fallback(seen)
+            return not_found, [], fallback(seen, pool)
         used = [i - 1 for i in data.get("used", []) if isinstance(i, int) and 1 <= i <= len(chunks)]
         ans = data.get("answer", "")
         if used and ans and not (numbers(ans) - numbers(" ".join(chunks[i]["text"] for i in used))):
-            return ans, used, clean_followups(data.get("followups"), seen) or fallback(seen)
-    return UNVERIFIED, [], fallback(seen)
+            return ans, used, clean_followups(data.get("followups"), seen) or fallback(seen, pool)
+    return UNVERIFIED, [], fallback(seen, pool)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ const LEGAL = /terms|conditions|tnc|fees|charges|tariff|privacy|mitc|agreement|p
 const COLORS = { red: "#c62828", amber: "#ef8f00", green: "#2e7d32", grey: "#7b8794" };
 const FRESH = 6 * 60 * 60 * 1000;
 const pending = new Set();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
@@ -45,6 +46,33 @@ function badge(tabId, scan) {
   chrome.action.setBadgeText({ tabId, text });
 }
 
+// Asks the server every few seconds so the panel can show flags as each topic finishes.
+async function scanLoop(tabId, url, force) {
+  pending.add(url);
+  try {
+    for (let i = 0; i < 200; i++) {
+      let result;
+      try {
+        const r = await fetch(API + "/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, refresh: force && i === 0 })
+        });
+        result = await r.json();
+      } catch {
+        result = { status: "error", message: "Cannot reach the TnC_RAG server." };
+      }
+      result.at = Date.now();
+      await patchScan(url, result);
+      badge(tabId, result);
+      if (result.status !== "scanning") break;
+      await sleep(3000);
+    }
+  } finally {
+    pending.delete(url);
+  }
+}
+
 async function update(tabId, force = false) {
   let tab;
   try { tab = await chrome.tabs.get(tabId); } catch { return; }
@@ -56,28 +84,14 @@ async function update(tabId, force = false) {
   const { scans = {} } = await chrome.storage.local.get("scans");
   const c = scans[url];
   const age = c ? Date.now() - c.at : Infinity;
-  const usable = c && (c.status === "scanning" ? age < 180000 : !["error", "incomplete"].includes(c.status) && age < FRESH);
+  const usable = c && (c.status === "scanning" ? age < 15000
+    : !["error", "incomplete"].includes(c.status) && age < FRESH);
   if (!force && usable) { badge(tabId, c); return; }
   if (pending.has(url)) return;
 
-  pending.add(url);
   await patchScan(url, { status: "scanning", at: Date.now() });
   badge(tabId, { status: "scanning" });
-  let result;
-  try {
-    const r = await fetch(API + "/scan", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, refresh: force })
-    });
-    result = await r.json();
-  } catch {
-    result = { status: "error", message: "Cannot reach the TnC_RAG server." };
-  }
-  result.at = Date.now();
-  await patchScan(url, result);
-  pending.delete(url);
-  badge(tabId, result);
+  scanLoop(tabId, url, force);
 }
 
 chrome.tabs.onUpdated.addListener((id, info) => {

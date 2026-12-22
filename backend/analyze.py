@@ -3,6 +3,8 @@ import os
 import re
 import sys
 import time
+import threading
+from collections import deque
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -16,6 +18,35 @@ RANK = {"critical": 0, "notable": 1, "info": 2}
 client = OpenAI(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"])
 MODEL = os.environ["LLM_MODEL"]
 REASONING = os.environ.get("LLM_REASONING")
+
+
+TPM = int(os.environ.get("LLM_TPM", "7000"))        # tokens per minute budget, 0 = no limit
+WORKERS = int(os.environ.get("LLM_WORKERS", "1"))   # parallel calls during a scan
+_win, _lock = deque(), threading.Lock()
+
+
+def _wait(tokens):
+    """Block until this call fits inside the per-minute token budget."""
+    if not TPM:
+        return
+    while True:
+        with _lock:
+            now = time.time()
+            while _win and now - _win[0][0] > 60:
+                _win.popleft()
+            if not _win or sum(t for _, t in _win) + tokens <= TPM:
+                _win.append((now, tokens))
+                return
+            pause = 60 - (now - _win[0][0]) + 0.5
+        time.sleep(max(pause, 1))
+
+
+def _retry_after(e):
+    m = re.search(r"try again in ([\d.]+)(ms|s)", str(e))
+    if not m:
+        return 2
+    v = float(m.group(1))
+    return (v / 1000 if m.group(2) == "ms" else v) + 1
 
 SYSTEM = """You help bank customers understand legal documents. You get numbered chunks (C1, C2, ...) from a bank's documents for ONE topic.
 
@@ -69,20 +100,22 @@ def numbers(s):
     return {n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", s)}
 
 
-def ask(category, chunks, strict = False):
+def ask(category, chunks, strict=False):
     body = "\n\n".join(f"C{i + 1} [{c['type']}]: {collapse(c['text'])}" for i, c in enumerate(chunks))
     kwargs = {"extra_body": {"reasoning_effort": REASONING}} if REASONING else {}
-    for attempt in range(2):
+    tokens = (len(SYSTEM) + len(body)) // 3 + 800
+    for attempt in range(3):
+        _wait(tokens)
         try:
             r = client.chat.completions.create(
-                model=MODEL, temperature=0, max_tokens=4000,
+                model=MODEL, temperature=0, max_tokens=3000,
                 response_format={"type": "json_object"}, **kwargs,
                 messages=[{"role": "system", "content": SYSTEM},
                           {"role": "user", "content": f"Topic: {category}\n\n{body}"}])
             return json.loads(r.choices[0].message.content)["flags"]
         except Exception as e:
-            print(f"  retry {category}: {e}")
-            time.sleep(20)
+            print(f"  retry {category}: {str(e)[:90]}")
+            time.sleep(_retry_after(e))
     if strict:
         raise RuntimeError(f"LLM failed for {category}")
     return []
