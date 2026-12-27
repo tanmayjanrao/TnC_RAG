@@ -17,6 +17,7 @@ import numpy as np
 import requests
 
 import analyze
+import highlight
 from index import ef, PREFIX
 
 try:
@@ -219,6 +220,12 @@ def final(key, result):
         JOBS[key] = result
 
 
+def add_highlight(result, chunks, name):
+    done, found = highlight.find(result.get("flags", []), chunks, name)
+    if done:                      # a failed call leaves no key, so it is retried next time
+        result["highlight"] = found
+
+
 def run(key, url, cached, refresh):
     job = JOBS[key]
     try:
@@ -240,6 +247,8 @@ def run(key, url, cached, refresh):
         save_doc(key, url, name, chunks, vecs, topics)
 
         if cached and cached.get("content_hash") == h and not refresh:
+            if "highlight" not in cached:
+                add_highlight(cached, chunks, name)
             cached["scanned_at"] = time.time()          # document unchanged: reuse the flags
             cached["starters"] = starters_for(cached.get("flags", []), topics)
             (CACHE / f"{key}.json").write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
@@ -272,6 +281,7 @@ def run(key, url, cached, refresh):
             status = "incomplete"          # never show green when a topic could not be checked
         result.update({"status": status, "model": analyze.MODEL, "prompt_version": analyze.PROMPT_VERSION,
                        "content_hash": h, "scanned_at": time.time()})
+        add_highlight(result, chunks, name)
         if not job["failed"]:
             (CACHE / f"{key}.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
         final(key, result)
@@ -295,7 +305,7 @@ def scan_url(url, refresh=False):
             return job
         path = CACHE / f"{key}.json"
         cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-        if cached and not refresh and doc_ok(key) and time.time() - cached["scanned_at"] < TTL:
+        if cached and "highlight" in cached and not refresh and doc_ok(key) and time.time() - cached["scanned_at"] < TTL:
             return cached
         JOBS[key] = {"status": "scanning", "url": url, "doc": "", "progress": {"done": 0, "total": 0},
                      "read": None, "topics": [], "raw": [], "dropped": 0, "failed": [],
@@ -325,3 +335,4 @@ if __name__ == "__main__":
         print(d["status"], d.get("counts"), d.get("read"))
         for f in d.get("flags", []):
             print(f["severity"], "|", f["headline"])
+        print("highlight:", (d.get("highlight") or {}).get("line"))
