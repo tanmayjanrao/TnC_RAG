@@ -5,7 +5,7 @@ const DEFAULTS = ["What fees and charges can I be charged?",
   "Can the bank change my terms or close my account?"];
 const history = [];
 let current = { url: "", kind: "other", scan: null };
-let rendered = "", lastUrl = null, welcome = null, started = false;
+let rendered = "", lastUrl = null, welcome = null, hook = null, started = false;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -14,46 +14,25 @@ function el(tag, cls, text) {
   return e;
 }
 
-function bannerFor({ kind, scan }) {
-  if (kind !== "legal") return ["grey", "Not an HSBC India legal page"];
+function statusLine({ kind, scan }) {
+  if (kind !== "legal") return "";
   if (!scan || scan.status === "scanning") {
     const p = scan && scan.progress;
-    if (!p || !p.total) return ["scan", "Scanning this document"];
-    const c = scan.counts || {};
-    const found = (c.critical || 0) + (c.notable || 0);
-    return ["scan", "Scanning: " + p.done + " of " + p.total + " topics checked" + (found ? ", " + found + " flagged so far" : "")];
+    return p && p.total ? "Reading this document: " + p.done + " of " + p.total + " topics checked" : "Reading this document";
   }
-  if (scan.status === "error") return ["grey", scan.message || "Could not scan this page"];
-  if (scan.status === "unreadable") return ["grey", "Too little readable text on this page. You can still ask questions."];
-  const c = scan.counts || {};
-  const parts = [];
-  if (c.critical) parts.push(c.critical + " critical");
-  if (c.notable) parts.push(c.notable + " notable");
-  if (scan.status === "incomplete") {
-    return ["grey", "Scan incomplete: some topics could not be checked. Try Rescan." + (parts.length ? " Found so far: " + parts.join(", ") + "." : "")];
-  }
-  return [scan.status, parts.length ? parts.join(", ") + " clauses found" : "Nothing serious found"];
-}
-
-function flagItem(f, openNow) {
-  const d = el("details", "flag " + f.severity);
-  d.open = openNow.has(f.headline);
-  d.append(el("summary", "", f.headline));
-  d.append(el("div", "tag", f.severity + " / " + f.category.replace(/_/g, " ")));
-  d.append(el("div", "", f.summary));
-  d.append(el("blockquote", "", f.quote));
-  const src = [...new Set(f.sources.map(s => s.doc + " p" + s.page))].join(", ");
-  d.append(el("div", "meta", "Source: " + src));
-  const b = el("button", "explain", "Explain this in simple words");
-  b.type = "button";
-  b.onclick = () => ask("Explain in simple words: " + f.headline);
-  d.append(b);
-  return d;
+  if (scan.status === "error") return scan.message || "Could not scan this page.";
+  if (scan.status === "unreadable") return "Too little readable text on this page. You can still ask questions.";
+  if (!scan.read) return "";
+  let t = "Read " + scan.read.pages + " of " + scan.read.total_pages + " pages of " + scan.doc + ".";
+  if (scan.read.unreadable_pages.length) t += " Could not read pages: " + scan.read.unreadable_pages.join(", ") + ".";
+  if (scan.status === "incomplete") t += " Some topics could not be checked.";
+  return t;
 }
 
 function render() {
   const { kind, scan } = current;
-  const key = JSON.stringify([current.url, kind, scan && [scan.status,
+  const h = scan && scan.highlight;
+  const key = JSON.stringify([current.url, kind, scan && [scan.status, h && h.line,
     scan.progress && scan.progress.done, (scan.flags || []).length, (scan.starters || []).length]]);
   if (key === rendered) return;
   rendered = key;
@@ -63,48 +42,33 @@ function render() {
     $("log").replaceChildren();
     history.length = 0;
     started = false;
-    welcome = null;
-    $("flagsBox").open = false;
+    welcome = hook = null;
   }
 
-  const [cls, text] = bannerFor(current);
-  $("banner").className = "banner " + cls;
-  $("banner").textContent = text;
-
-  const box = $("flagsBox"), list = $("flags");
-  const openNow = new Set([...list.querySelectorAll("details.flag[open] > summary")].map(s => s.textContent));
-  list.replaceChildren();
-  const flags = (scan && scan.flags) || [];
-  const main = flags.filter(f => f.severity !== "info");
-  const info = flags.filter(f => f.severity === "info");
-  box.hidden = !main.length;
-  $("flagsSummary").textContent = "Flagged clauses (" + main.length + ")";
-  main.forEach(f => list.append(flagItem(f, openNow)));
-  if (info.length) {
-    const more = el("details");
-    more.append(el("summary", "", "Other notes (" + info.length + ")"));
-    info.forEach(f => more.append(flagItem(f, openNow)));
-    list.append(more);
-  }
-
-  let read = "";
-  if (kind === "legal" && scan && scan.read) {
-    read = "Read: " + scan.doc + ", " + scan.read.pages + " of " + scan.read.total_pages + " pages. Answers use this document only.";
-    if (scan.read.unreadable_pages.length) read += " Could not read pages: " + scan.read.unreadable_pages.join(", ") + ".";
-  }
-  $("readline").textContent = read;
+  $("readline").textContent = statusLine(current);
   if (!started) renderWelcome();
+
+  if (hook) hook.remove();
+  hook = null;
+  if (kind === "legal" && h) {
+    hook = el("button", "hook", h.line);
+    hook.type = "button";
+    hook.onclick = () => ask("Explain in simple words: " + h.line);
+    $("log").prepend(hook);
+  }
 }
 
+// Each chip is a label shown to the user and the question it sends.
 function addChips(parent, list, label) {
   document.querySelectorAll(".chips").forEach(c => c.remove());
   if (!list || !list.length) return;
   const wrap = el("div", "chips");
   wrap.append(el("div", "chiplabel", label));
-  list.forEach(t => {
-    const b = el("button", "chip", t);
+  list.forEach(item => {
+    const [text, question] = Array.isArray(item) ? item : [item, item];
+    const b = el("button", "chip", text);
     b.type = "button";
-    b.onclick = () => ask(t);
+    b.onclick = () => ask(question);
     wrap.append(b);
   });
   parent.append(wrap);
@@ -123,11 +87,17 @@ function addMsg(role, text, sources, scope) {
 
 function renderWelcome() {
   if (welcome) welcome.remove();
-  const own = current.kind === "legal" && current.scan && current.scan.starters && current.scan.starters.length;
+  const scan = current.kind === "legal" ? current.scan : null;
+  const starters = (scan && scan.starters) || [];
+  const flagged = ((scan && scan.flags) || [])
+    .filter(f => f.severity !== "info")
+    .slice(0, 2)
+    .map(f => [f.headline, "Explain in simple words: " + f.headline]);
+  const own = starters.length || flagged.length;
   welcome = addMsg("bot", own
     ? "Ask me anything about this document. I answer only from it and show where each answer comes from."
     : "Ask me anything about HSBC India's terms. I answer only from the bank's documents and show where each answer comes from.");
-  addChips(welcome, own ? current.scan.starters : DEFAULTS, own ? "Popular questions for this document" : "Try asking");
+  addChips(welcome, own ? [...flagged, ...starters.slice(0, 4 - flagged.length)] : DEFAULTS, "Try asking");
 }
 
 async function ask(question, scope = "document", repeat = false) {
@@ -178,6 +148,7 @@ $("form").addEventListener("submit", e => {
   $("q").value = "";
   ask(q);
 });
+
 $("rescan").onclick = () => chrome.runtime.sendMessage({ type: "refresh", force: true });
 
 chrome.storage.onChanged.addListener(loadState);

@@ -1,7 +1,6 @@
 const API = "http://127.0.0.1:8000";
 const HOSTS = /(^|\.)hsbc\.(co\.in|bank\.in)$/;
 const LEGAL = /terms|conditions|tnc|fees|charges|tariff|privacy|mitc|agreement|policy|sign-?up|apply|key-?fact|kfs|charter|fair-practices|\.pdf/i;
-const COLORS = { red: "#c62828", amber: "#ef8f00", green: "#2e7d32", grey: "#7b8794" };
 const FRESH = 6 * 60 * 60 * 1000;
 const pending = new Set();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -31,22 +30,16 @@ async function patchScan(url, value) {
   await chrome.storage.local.set({ scans });
 }
 
+// Badge "!" when there is a hook line; hovering the icon shows the line.
 function badge(tabId, scan) {
-  let text = "", color = COLORS.grey;
-  if (scan) {
-    if (scan.status === "scanning") text = "...";
-    else if (["error", "unreadable", "incomplete"].includes(scan.status) && !scan.counts) text = "!";
-    else if (scan.counts) {
-      color = COLORS[scan.status] || COLORS.grey;
-      const n = scan.counts.critical + scan.counts.notable;
-      text = scan.status === "incomplete" ? "!" : n ? String(n) : "OK";
-    }
-  }
-  chrome.action.setBadgeBackgroundColor({ tabId, color });
+  const line = scan && scan.highlight && scan.highlight.line;
+  const text = !scan ? "" : scan.status === "scanning" ? "..." : line ? "!" : "";
+  chrome.action.setBadgeBackgroundColor({ tabId, color: line ? "#db0011" : "#7b8794" });
   chrome.action.setBadgeText({ tabId, text });
+  chrome.action.setTitle({ tabId, title: line || "TnC_RAG" });
 }
 
-// Asks the server every few seconds so the panel can show flags as each topic finishes.
+// Asks the server every few seconds so the panel can show progress as each topic finishes.
 async function scanLoop(tabId, url, force) {
   pending.add(url);
   try {
@@ -79,13 +72,14 @@ async function update(tabId, force = false) {
   const url = (tab.url || "").split("#")[0];
   const kind = classify(url, tab.title);
   if (tab.active) await chrome.storage.local.set({ state: { kind, url } });
-  if (kind !== "legal") { chrome.action.setBadgeText({ tabId, text: "" }); return; }
+  if (kind !== "legal") { badge(tabId, null); return; }
 
   const { scans = {} } = await chrome.storage.local.get("scans");
   const c = scans[url];
   const age = c ? Date.now() - c.at : Infinity;
   const usable = c && (c.status === "scanning" ? age < 15000
-    : !["error", "incomplete"].includes(c.status) && age < FRESH);
+    : !["error", "incomplete"].includes(c.status) && age < FRESH
+      && (c.status === "unreadable" || "highlight" in c));
   if (!force && usable) { badge(tabId, c); return; }
   if (pending.has(url)) return;
 

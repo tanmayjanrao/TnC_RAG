@@ -18,7 +18,8 @@ import requests
 
 import analyze
 import highlight
-from index import ef, PREFIX
+from extract import extract, apply_overrides
+from index import ef, PREFIX, prose_chunks
 
 try:
     import pymupdf as fitz
@@ -31,10 +32,12 @@ MAX_BYTES = 25_000_000
 MAX_PAGES = 150
 CHUNK, OVERLAP = 1100, 200
 TOP = 4
+TABLE_TOP = 6       # extra table rows for topics with "tables" set
 REL = 0.10          # keep only chunks close to the best match for the topic
 MIN_SIM = 0.45      # below this a topic is treated as absent from the document
 FOLLOW_SIM = 0.50   # a suggested question must match the document at least this well
 TTL = 24 * 3600
+PIPELINE = 2        # bump when extraction or prompts change
 CATS = json.load(open(Path(__file__).parent / "categories.json", encoding="utf-8"))
 CACHE = Path("data/scans")
 JOBS = {}
@@ -73,9 +76,13 @@ def clean(t):
     return " ".join(t.split())
 
 
+def is_pdf(r):
+    return "pdf" in r.headers.get("content-type", "").lower() or r.content[:5] == b"%PDF-"
+
+
 def read_pages(r):
     """Return (pages, total_pages): pages is a list of (page_no, text)."""
-    if "pdf" in r.headers.get("content-type", "").lower() or r.content[:5] == b"%PDF-":
+    if is_pdf(r):
         doc = fitz.open(stream=r.content, filetype="pdf")
         pages = [(i + 1, clean(p.get_text())) for i, p in enumerate(doc) if i < MAX_PAGES]
         return pages, len(doc)
@@ -101,6 +108,22 @@ def chunk_pages(pages):
                 break
             i = max(end - OVERLAP, i + 1)
     return out
+
+
+def make_chunks(r, pages, name):
+    """Return (chunks, table_row_texts). PDFs use the table extractor, one row per chunk."""
+    if is_pdf(r):
+        try:
+            prose, rows = extract(r.content, MAX_PAGES)
+            apply_overrides(name, rows)
+            table = [(x["page"], x["text"]) for x in rows if x["kind"] == "terms" and not x["warn"]]
+            chunks = [(p, t) for t, p in prose_chunks(prose)] + table
+            if chunks:
+                return chunks, {t for _, t in table}
+        except Exception:
+            traceback.print_exc()
+            print("  table extraction failed, using plain text")
+    return chunk_pages(pages), set()
 
 
 def embed(texts):
@@ -194,24 +217,28 @@ def work(job):
     return flags, dropped
 
 
-def prepare(pages, name):
-    chunks = chunk_pages(pages)
+def prepare(chunks, table, name):
     vecs = embed([c[1] for c in chunks])
     qvecs = embed([PREFIX + c["query"] for c in CATS.values()])
     jobs, topics = [], []
     for (cat, c), q in zip(CATS.items(), qvecs):
         sims = vecs @ q
-        order = np.argsort(-sims)[: c.get("top", TOP)]
-        best = float(sims[order[0]])
+        ranked = [int(i) for i in np.argsort(-sims)]
+        order = ranked[: c.get("top", TOP)]
+        best = float(sims[ranked[0]])
         print(f"  {cat}: best similarity {best:.2f}")
         if best >= MIN_SIM:
             topics.append({"cat": cat, "starter": c.get("starter", ""), "sim": round(best, 3)})
-        picked = [int(i) for i in order if sims[i] >= MIN_SIM and sims[i] >= best - REL]
+        picked = [i for i in order if sims[i] >= MIN_SIM and sims[i] >= best - REL]
+        if c.get("tables"):
+            # short table rows score lower, so they only need to pass MIN_SIM
+            picked += [i for i in ranked
+                       if i not in picked and chunks[i][1] in table and sims[i] >= MIN_SIM][:TABLE_TOP]
         if picked:
             jobs.append((cat, [{"doc": name, "page": chunks[i][0], "type": "prose",
                                 "text": chunks[i][1]} for i in picked]))
     topics.sort(key=lambda t: -t["sim"])
-    return chunks, vecs, topics, jobs
+    return vecs, topics, jobs
 
 
 def final(key, result):
@@ -243,10 +270,12 @@ def run(key, url, cached, refresh):
                         "scanned_at": time.time()})
             return
 
-        chunks, vecs, topics, jobs = prepare(pages, name)
+        chunks, table = make_chunks(r, pages, name)
+        vecs, topics, jobs = prepare(chunks, table, name)
         save_doc(key, url, name, chunks, vecs, topics)
 
-        if cached and cached.get("content_hash") == h and not refresh:
+        if (cached and cached.get("pipeline") == PIPELINE
+                and cached.get("content_hash") == h and not refresh):
             if "highlight" not in cached:
                 add_highlight(cached, chunks, name)
             cached["scanned_at"] = time.time()          # document unchanged: reuse the flags
@@ -280,7 +309,7 @@ def run(key, url, cached, refresh):
         if job["failed"] and status == "green":
             status = "incomplete"          # never show green when a topic could not be checked
         result.update({"status": status, "model": analyze.MODEL, "prompt_version": analyze.PROMPT_VERSION,
-                       "content_hash": h, "scanned_at": time.time()})
+                       "content_hash": h, "pipeline": PIPELINE, "scanned_at": time.time()})
         add_highlight(result, chunks, name)
         if not job["failed"]:
             (CACHE / f"{key}.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
@@ -305,7 +334,8 @@ def scan_url(url, refresh=False):
             return job
         path = CACHE / f"{key}.json"
         cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-        if cached and "highlight" in cached and not refresh and doc_ok(key) and time.time() - cached["scanned_at"] < TTL:
+        if (cached and cached.get("pipeline") == PIPELINE and "highlight" in cached and not refresh
+                and doc_ok(key) and time.time() - cached["scanned_at"] < TTL):
             return cached
         JOBS[key] = {"status": "scanning", "url": url, "doc": "", "progress": {"done": 0, "total": 0},
                      "read": None, "topics": [], "raw": [], "dropped": 0, "failed": [],

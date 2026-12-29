@@ -12,8 +12,13 @@ F items are checked findings. C items are raw small print.
 Pick only: a hidden or surprising fee, a high rate, a short deadline, a one-sided bank right with a figure, or a large penalty.
 Routine terms are not worth it. The default answer is none. Never use worked calculation examples.
 Return JSON only: {"id": "F2", "line": "...", "quote": "..."} or {"id": null}.
-line: one factual sentence, max 100 characters, with a figure from the quote. No alarm words, emojis or advice.
-quote: needed only for a C item, copied exactly from it."""
+line: one factual sentence, max 110 characters, that makes sense to someone who has not read the document.
+- Include the condition that makes the figure true: the amount, time window, action, card or account type, or case it applies to.
+- Keep limit words such as "up to", "minimum", "maximum", "per month" and "a year". Never turn "may" or "could" into "will".
+- Use only numbers that appear in the item's quote. Never calculate, convert or round.
+- If the line cannot be true without leaving out a condition, pick another item or none.
+- No alarm words, emojis or advice.
+quote: needed only for a C item. Copy exactly from it, including every number and condition used in the line."""
 
 
 def _verify(pick, flags, extra, name):

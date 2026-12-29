@@ -149,12 +149,16 @@ def page_footnotes(blocks):
 
 # ---------- main extraction ----------
 
-def extract(pdf_path):
-    doc = pymupdf.open(pdf_path)
+def extract(src, max_pages=None):
+    """src is a file path or the PDF's bytes."""
+    doc = (pymupdf.open(stream=src, filetype="pdf") if isinstance(src, bytes)
+           else pymupdf.open(src))
     prose, rows = [], []
     headers = {}
     prev = {"label": "", "section": "", "sec_kind": "", "header": None}
     for pno, page in enumerate(doc, 1):
+        if max_pages and pno > max_pages:
+            break
         tables = page.find_tables().tables
         bboxes = [pymupdf.Rect(t.bbox) for t in tables]
         page_prose = []
@@ -253,7 +257,9 @@ def apply_overrides(name, rows):
     """overrides.json: [{"doc","page","match","text"}]. 'match' must hit exactly one row."""
     if not os.path.exists(OVERRIDES):
         return
-    for o in json.load(open(OVERRIDES, encoding="utf-8")):
+    with open(OVERRIDES, encoding="utf-8") as f:
+        overrides = json.load(f)
+    for o in overrides:
         if o["doc"] != name or not o.get("text"):
             continue
         key = o["match"].lower()

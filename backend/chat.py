@@ -15,9 +15,17 @@ STARTERS = ["What fees and charges can I be charged?",
             "What if someone makes a fraudulent transaction?",
             "Can the bank change my terms or close my account?"]
 
+# "Tell me something hidden" has no topic of its own, so it gets a fixed small-print search.
+DISCOVERY = re.compile(r"\b(hidden|interesting|surprising|watch out|(don'?t|do not) know|"
+                       r"should i (know|be careful)|any catch)\b", re.I)
+DISCOVERY_QUESTION = ("Which charges, limits, deadlines or bank rights in these excerpts would a customer "
+                      "most likely miss? Give up to 3, each with its figure or condition.")
+DISCOVERY_SEARCH = ("over-limit fee, cash advance fee, cash payment charge, foreign currency markup, GST, "
+                    "reward points expiry, EMI foreclosure charge, late payment fee, interest-free period conditions")
+
 SYSTEM = """You answer questions about a bank's legal documents for ordinary customers. Use ONLY the numbered excerpts provided.
 
-Return JSON only: {"found": true or false, "answer": "...", "used": [excerpt numbers], "followups": ["...", "...", "..."]}
+Return JSON only: {"found": true or false, "answer": "...", "used": [excerpt numbers], "followups": ["...", "..."]}
 
 Rules:
 - Plain, simple English. At most 4 short sentences. No lists, no markdown.
@@ -30,7 +38,7 @@ Rules:
 - If the excerpts do not answer the question, return found=false with an empty answer.
 - Describe what the documents say. Do not recommend or advise.
 - "used" lists only the excerpts that support your answer.
-- "followups": exactly 3 short questions (max 10 words each) that a worried customer would logically ask NEXT, in plain words. The first must be about the biggest cost or risk connected to your answer (for example, what happens if they pay late or report late). Each must be something the excerpts above can answer. Never repeat the question just asked. Empty list if found is false."""
+- "followups": exactly 2 short questions (max 10 words each) on the same topic that a worried customer would logically ask NEXT. The first must be about the biggest cost or risk connected to your answer. Each must be something the excerpts above can answer. Never repeat the question just asked. Empty list if found is false."""
 
 PREP = """Return JSON only: {"question": "...", "search": "..."}
 - "question": the user's last question as one standalone question, using the conversation for context. Drop greetings and chit-chat.
@@ -48,6 +56,8 @@ def llm(messages, as_json=True):
 
 
 def prepare(question, history):
+    if DISCOVERY.search(question):          # no LLM call needed
+        return DISCOVERY_QUESTION, DISCOVERY_SEARCH
     recent = "\n".join(f"{who}: {text}" for who, text in history[-4:]) or "(none)"
     try:
         d = json.loads(llm([{"role": "system", "content": PREP},
@@ -81,6 +91,20 @@ def clean_followups(items, asked):
     return out[:3]
 
 
+def words(s):
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", s.lower())} - {"what", "bank", "card", "accou", "charg", "when", "will"}
+
+
+def mix(same, asked, pool, context):
+    """Two questions on the same topic, then one from a different topic."""
+    used = words(context)
+    others = [s for s in (pool or []) + STARTERS if s.lower() not in asked and s not in same]
+    if not others:
+        return same
+    other = min(others, key=lambda s: len(words(s) & used))
+    return same[:2] + [other]
+
+
 def fallback(asked, pool=None):
     pool = pool or STARTERS
     return [s for s in pool if s.lower() not in asked][:3] or pool[:3]
@@ -103,7 +127,9 @@ def answer(q, chunks, asked=(), pool=None, not_found=NOT_FOUND):
         used = [i - 1 for i in data.get("used", []) if isinstance(i, int) and 1 <= i <= len(chunks)]
         ans = data.get("answer", "")
         if used and ans and not (numbers(ans) - numbers(" ".join(chunks[i]["text"] for i in used))):
-            return ans, used, clean_followups(data.get("followups"), seen) or fallback(seen, pool)
+            same = clean_followups(data.get("followups"), seen)[:2]
+            nxt = mix(same, seen, pool, f"{q} {ans}") if same else fallback(seen, pool)
+            return ans, used, nxt
     return UNVERIFIED, [], fallback(seen, pool)
 
 
