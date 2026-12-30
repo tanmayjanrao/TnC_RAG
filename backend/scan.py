@@ -37,7 +37,7 @@ REL = 0.10          # keep only chunks close to the best match for the topic
 MIN_SIM = 0.45      # below this a topic is treated as absent from the document
 FOLLOW_SIM = 0.50   # a suggested question must match the document at least this well
 TTL = 24 * 3600
-PIPELINE = 2        # bump when extraction or prompts change
+PIPELINE = 4        # bump when extraction or prompts change
 CATS = json.load(open(Path(__file__).parent / "categories.json", encoding="utf-8"))
 CACHE = Path("data/scans")
 JOBS = {}

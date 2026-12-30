@@ -31,6 +31,9 @@ Rules:
 - Plain, simple English. At most 4 short sentences. No lists, no markdown.
 - Use an excerpt only if it is about the same subject as the question. Ignore look-alike excerpts about a different subject (for example, billing statement disputes are not unauthorised transactions).
 - Never combine numbers from excerpts about different subjects.
+- Similar words can mean different things. "Minimum balance" (money kept in a bank account) is not "Minimum Payment Due" (paid on a credit card bill). If the excerpts cover only the other one, return found=false.
+- Keep the condition attached to a figure (for example, the starting balance and "no new transactions").
+- Never turn an amount owed into a monthly payment amount.
 - Give figures exactly as written. Never estimate, calculate or add a number that is not in the excerpts.
 - If rules differ by product (credit card, savings account, debit card) or by card name, say which product each rule applies to.
 - If the excerpt says an amount or rule is set elsewhere (for example in RBI guidelines or a policy), say that instead of guessing the amount.
@@ -39,6 +42,16 @@ Rules:
 - Describe what the documents say. Do not recommend or advise.
 - "used" lists only the excerpts that support your answer.
 - "followups": exactly 2 short questions (max 10 words each) on the same topic that a worried customer would logically ask NEXT. The first must be about the biggest cost or risk connected to your answer. Each must be something the excerpts above can answer. Never repeat the question just asked. Empty list if found is false."""
+
+GENERAL = """You are helping an ordinary bank customer. Their question is not answered by the document they are reading. Explain how this usually works, so they still learn something useful.
+
+Rules:
+- If the question is about banking, cards, loans, fees or accounts, answer it directly in 2 to 4 short sentences of simple English.
+- Explain what the result depends on. For a "how much" question, say which details are needed to work it out.
+- End by saying where they can check, such as the card statement, the full terms or the bank.
+- Say "usually" or "generally". Never claim what HSBC does.
+- Give no numbers, rates, amounts or time limits. Do not give advice on what to choose.
+- If the question is not about banking or money, reply only NONE."""
 
 PREP = """Return JSON only: {"question": "...", "search": "..."}
 - "question": the user's last question as one standalone question, using the conversation for context. Drop greetings and chit-chat.
@@ -50,9 +63,22 @@ def llm(messages, as_json=True):
     kw = {"extra_body": {"reasoning_effort": REASONING}} if REASONING else {}
     if as_json:
         kw["response_format"] = {"type": "json_object"}
-    r = client.chat.completions.create(model=MODEL, temperature=0, max_tokens=1500,
+    r = client.chat.completions.create(model=MODEL, temperature=0, max_tokens=8000,
                                        messages=messages, **kw)
     return r.choices[0].message.content
+
+
+def general(q, not_found):
+    """General explanation, clearly labelled, when the documents do not answer."""
+    try:
+        g = llm([{"role": "system", "content": GENERAL},
+                 {"role": "user", "content": q}], as_json=False).strip()
+    except Exception as e:
+        print(f"  (general answer failed: {e})")
+        return not_found
+    if not g or g.startswith("NONE") or numbers(g) - numbers(q):
+        return not_found
+    return f"{not_found} In general (not from HSBC's document): {g}"
 
 
 def prepare(question, history):
@@ -123,7 +149,7 @@ def answer(q, chunks, asked=(), pool=None, not_found=NOT_FOUND):
             print(f"  (retry: {e})")
             continue
         if not data.get("found"):
-            return not_found, [], fallback(seen, pool)
+            return general(q, not_found), [], fallback(seen, pool)
         used = [i - 1 for i in data.get("used", []) if isinstance(i, int) and 1 <= i <= len(chunks)]
         ans = data.get("answer", "")
         if used and ans and not (numbers(ans) - numbers(" ".join(chunks[i]["text"] for i in used))):

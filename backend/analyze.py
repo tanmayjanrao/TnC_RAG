@@ -108,7 +108,7 @@ def ask(category, chunks, strict=False):
         _wait(tokens)
         try:
             r = client.chat.completions.create(
-                model=MODEL, temperature=0, max_tokens=3000,
+                model=MODEL, temperature=0, max_tokens=8000,
                 response_format={"type": "json_object"}, **kwargs,
                 messages=[{"role": "system", "content": SYSTEM},
                           {"role": "user", "content": f"Topic: {category}\n\n{body}"}])
