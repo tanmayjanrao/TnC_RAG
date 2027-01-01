@@ -4,7 +4,7 @@ A Chrome extension that reads HSBC India's legal documents, hooks the user with
 one real figure from the page, and lets them chat with a bot about the terms.
 Retrieval-augmented generation (RAG). Free tool, no accounts.
 
-Last updated: 23 December 2026
+Last updated: 31 December 2026
 
 ## Product vision
 
@@ -93,11 +93,12 @@ disputes, minimum balance.
 - Backend: Python, PyMuPDF, Chroma (cosine), sentence-transformers
   (BAAI/bge-base-en-v1.5), FastAPI + uvicorn, numpy. LangGraph and LangSmith later.
 - Extension: Manifest V3, side panel, `chrome.storage`.
-- LLM: Groq free tier, `openai/gpt-oss-120b`, through one OpenAI-style call so the
-  provider can be swapped. Free limit is 8,000 tokens per minute, so calls are
-  throttled in code (`LLM_TPM=7000`, `LLM_WORKERS=1`). A new document takes 2 to 3
-  minutes to scan; saved results open instantly. Groq paid later: `LLM_TPM=0`,
-  `LLM_WORKERS=4` (about 1 cent per scan). Cerebras needs a card, not used.
+- LLM: Gemini free tier, `gemini-3.8-flash`, through one OpenAI-style call so the
+  provider can be swapped. Its limits show in AI Studio (not checked yet). Calls
+  are still throttled in code (`LLM_TPM=7000`, `LLM_WORKERS=1`). Free-tier prompts
+  may be used by Google, so public documents only.
+- Groq (`gpt-oss-120b`, key still in `.env`) is the old provider. Free limits: 8,000
+  tokens/min, 200,000 tokens/day, 100 requests/day. A Groq fallback was skipped.
 - Private user chat later needs a provider that does not train on prompts.
 - Anthropic API only for the optional vision repair of unreadable table rows.
 - One scan is 8 topic calls plus 1 highlight call, all throttled together.
@@ -114,6 +115,7 @@ TnC_RAG/
 │   ├── retrieve.py        # one query per topic, saves data/retrieved.json
 │   ├── analyze.py         # LLM flags, number and quote checks, token throttle
 │   ├── scan.py            # live page scan, per-document index, background jobs
+│   ├── highlight.py       # one LLM call that picks the hook line, verified by code
 │   ├── chat.py            # chat logic, number check, follow-up questions
 │   ├── server.py          # FastAPI: POST /scan, POST /chat
 │   ├── view.py            # dev tool: data/flags.json to data/flags.html
@@ -146,9 +148,58 @@ TnC_RAG/
   by canonical URL and content hash. Seven documents pre-scanned with
   `python backend/scan.py --warm`.
 - Extension: detects legal pages, badge, side panel with chat.
-- Built on 23 Dec but NOT yet tested: scan that streams flags per topic, chat scoped
+- Built on 23 Dec (test status below): scan that streams flags per topic, chat scoped
   to the document being viewed (with a "search all documents" button), follow-up
   questions filtered to what the document can answer (`FOLLOW_SIM = 0.50`).
+
+### 24 to 30 Dec
+
+Confirmed working:
+
+- Chat answers from the open document with source pages; follow-ups made sense.
+- Highlight pass (`highlight.py`, `scan.py`) runs and prints a hook line. Seen on the
+  Taj "key things" PDF (9-year repayment) and the Premier tariff PDF.
+- Hook line shows in the side panel.
+
+Delivered but not yet confirmed by testing:
+
+- Panel cleanup: banner, title row and flag list removed; up to two flags shown as
+  clickable questions; badge is "!" only when there is a hook line.
+- Hook line shown when hovering over the extension icon.
+- Rescan button restored (decision: keep it; it redoes the whole scan).
+- `chat.py`: two follow-ups on the same topic plus one from another topic; "hidden or
+  interesting" questions use a fixed small-print search.
+- Stricter highlight prompt that keeps conditions and limit words (check that it was
+  pasted into `highlight.py`).
+- "Search all documents" button.
+
+### 30 Dec, later
+
+- Live PDF scans now use the table extractor (`extract.py`, `scan.py`). The scan runs;
+  figures not yet checked against the PDF.
+- `PIPELINE` in `scan.py`: bump it when extraction or prompts change, so old results
+  are rescanned.
+- `sidepanel.js`: one chat per document, last document stays visible on other tabs.
+  Not yet tested.
+
+### 31 Dec
+
+- Switched to Gemini. Taj "key things" PDF: 3 of 3 pages read, 2 critical and 4
+  notable flags, hook line keeps the ₹5,000 condition. Chat shows sources.
+- `analyze.py` and `chat.py`: `max_tokens=8000`.
+- `chat.py`, delivered but not tested: labelled general explanation when the document
+  has no answer; rules so minimum balance is not mixed up with Minimum Payment Due,
+  and an amount owed is not called a monthly payment.
+- `sidepanel.js` reviewed: tab switching logic looks right, not tested.
+
+### Open issues
+
+- Gemini daily limit unknown.
+- `_retry_after` in `analyze.py` only reads Groq's "try again in" message.
+- The general answer may affect the "Search all documents" button (check `server.py`).
+- Duplicate flags (cancel credit limit appears twice).
+- Some flags get the wrong topic label (shown as complaints and disputes).
+- A toll code answer did not say why the code matters.
 
 ### Extraction decisions
 
@@ -186,57 +237,61 @@ TnC_RAG/
   terms. Some download links may move as HSBC shifts to hsbc.bank.in.
 - The HSBC documents do not contain the limited-liability rupee caps (they point to
   RBI guidelines). The bot must say so, not guess.
-- Live scans read plain page text, not the table extractor, so fee tables may come
-  out garbled.
 
-## Tomorrow (24 Dec), in this order
+## Failure log (for interviews)
 
-1. Test the untested build: flags appearing during a scan, chat scoped to one
-   document, follow-up questions staying on topic, "search all documents" button.
-2. Highlight pass (the hook). After the topic flags finish, one extra Groq call
-   reads the verified flags plus extra small-print chunks (overlimit and cash advance
-   fees, foreign currency markup, GST, reward expiry, EMI foreclosure, and similar)
-   and returns the single most attention-worthy finding as one line, or none. Prompt:
-   none by default; pick only hidden or surprising fees, high rates, short deadlines,
-   one-sided rights, large penalties. Any category, not only late fees. Code check:
-   every number in the line must appear in the chosen flag's quote; on failure retry
-   once, then stay quiet. Saved in the scan result as `highlight` (line, flag,
-   source). If the call fails (free-tier limit), the flags still show and the line is
-   retried on the next scan. Test on all seven pre-scanned documents: some should
-   come out quiet, and no line should be trivial. Tune the prompt from that test.
-3. Remove from the panel: the top banner, the title row, Rescan (rescans happen
-   automatically when the document hash changes), and the Flagged clauses list. Flags
-   become clickable follow-up questions inside the chat ("Why is interest 45% a
-   year?") and feed the hook line and the badge. With a hook line: badge on the icon
-   and the line in the bubble. Without: no badge text, no line.
-4. Floating chat bubble, bottom right. Closed: small, and shows the hook line only
-   when there is one. Open: compact chat that does not cover the document, with
-   minimize and close. Built as a content script in a shadow DOM. Constraint:
-   Chrome's PDF viewer does not allow content scripts, so for PDF tabs either keep
-   the side panel or open a small chat window. Decide first.
-5. Tab switching. Scan and chat are kept per URL and never reset: store the
-   conversation per URL in `chrome.storage.session`, restore it when the user comes
-   back. MV3 service workers are killed when idle, so move scan polling out of the
-   worker (alarms or the open page). A non-HSBC tab shows an idle state, not an
-   error-looking message.
-6. More general chat. Today a question like "tell me something about this document
-   I don't know" returns "could not find". Needed:
-   - an intent step: specific lookup, discovery ("hidden fees", "what should I watch
-     out for", "something I don't know"), summary, small talk, off-topic;
-   - discovery questions answer from all flags including info plus extra retrieval on
-     small-print topics (overlimit and cash advance fees, foreign currency markup,
-     GST, reward expiry, auto-debit, EMI foreclosure, interest-free period
-     conditions), picking items with figures that most users miss;
-   - never a flat "not found" first: try several search phrasings, then widen to all
-     HSBC documents automatically (label the source), and only then say not found;
-   - short friendly replies to chit-chat, but stay on HSBC;
-   - keep sources and the number check on every answer.
-7. Severity is too eager: all seven pre-scanned documents came out red. Tighten the
-   critical rule in the analyze prompt, then repeat the warm run.
+Reminder: note every new failure here (problem, cause, fix, how it was checked).
+
+Fixed:
+
+| Problem | Fix |
+|---|---|
+| Clauses cut mid-sentence | Added chunk overlap |
+| Fee tables lost their structure | Separate table extraction, one row per chunk |
+| Rupee symbol read as a backtick | Normalized to ₹, unclear rows marked unreadable |
+| Some visible values missing from the PDF text | Filled 9 rows by hand in `overrides.json` |
+| Free tier limit of 8,000 tokens/min | Token throttle in code |
+| Groq daily limit hit | Switched to Gemini (its limit not checked yet) |
+| Hook line dropped the ₹5,000 condition | Stricter prompt; kept in the 31 Dec scan |
+
+Fix written, not tested:
+
+| Problem | Fix |
+|---|---|
+| Chat mixed up minimum balance and minimum payment | Prompt rule |
+| Amount owed described as a monthly payment | Prompt rule |
+| "Not found" left the user with nothing | Labelled general explanation |
+
+Still open: duplicate flags, wrong topic labels, too many critical flags.
+
+## Evaluation (planned, not run yet)
+
+No RAG metrics have been measured.
+
+- Test set: 30 questions, about 20 answered by the documents (note the correct page)
+  and 10 not answered.
+- First metrics: Recall@5, faithfulness, refusal accuracy, flag precision.
+- Later: MRR, flag recall, severity accuracy, table accuracy, latency and tokens.
+- Hybrid search (BM25) and a reranker: not built. Try after a baseline exists.
+
+| Metric | Result |
+|---|---|
+| Recall@5 | not measured |
+| Faithfulness | not measured |
+| Refusal accuracy | not measured |
+| Flag precision | not measured |
+
+## Next, in this order
+
+1. Test the new `chat.py` (minimum balance and total interest questions).
+2. Test tab switching and Rescan.
+3. Check Gemini limits in AI Studio; then warm the seven documents.
+4. Check live PDF figures and flags against the PDF.
+5. Fix duplicates, wrong topic labels and severity.
+6. Floating chat bubble (suggested, not agreed: bubble on web pages, side panel for PDFs).
 
 ## Later
 
-- Table text in live scans: reuse `extract.py` for PDFs.
 - JavaScript-built pages: the extension sends the visible page text.
 - Merge near-duplicate flags that share the same figures.
 - `data/hsbc/manifest.json` (URL, download date, hash) for the "documents read"
@@ -252,7 +307,7 @@ TnC_RAG/
 2. Retrieval: extraction, chunking, retrieval check. Done.
 3. Structured analysis: flags, number check, status logic. Done.
 4. FastAPI backend. Done. LangGraph flow later.
-5. Chrome extension: detection, scan, chat. Built; redesign above.
+5. Chrome extension: detection, scan, chat. Built; redesign in progress.
 6. Change alerts ("terms changed since you last agreed").
 7. Other banks.
 
@@ -268,9 +323,10 @@ pip install openai python-dotenv fastapi uvicorn numpy requests
 `.env` in the project root (never commit):
 
 ```
-LLM_API_KEY=your_groq_key
-LLM_BASE_URL=https://api.groq.com/openai/v1
-LLM_MODEL=openai/gpt-oss-120b
+LLM_API_KEY=your_gemini_key
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_MODEL=gemini-3.8-flash
+GROQ_API_KEY=your_groq_key   # not used now
 LLM_REASONING=low
 LANGSMITH_TRACING=true
 LANGSMITH_API_KEY=your_key
